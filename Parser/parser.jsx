@@ -11,6 +11,43 @@ function updateProgress(progress){
 	process.stdout.write(progress)
 }
 
+const dGoto = (func) => {
+	return async function goto(...args){
+		updateProgress("Загрузка страницы: Обработка...")
+		const rsp = await func.apply(null, args)
+		console.log(rsp)
+		updateProgress(`Загрузка страницы: Успешно! (Код: ${rsp.status()})`)
+		return rsp
+	}
+} 
+const dCatch = (func) => {
+	if(Object.getPrototypeOf(func).constructor.name == "AsyncFunction"){
+		return async (...args)=>{
+			updateProgress(`${func?.name} (Async): Обработка...`)
+			try {
+				const _func = await func.apply(null, args)
+				updateProgress(`${func?.name} (Async): Успешно!`)
+				return _func
+			}catch(e){
+				updateProgress(`${func?.name} (Async): Функция завершилась с ошибкой, процесс продолжается.`)
+				console.log(e)
+			}
+		}
+	}else{		
+		return (...args)=>{
+			updateProgress(`${func?.name}: Обработка...`)
+			try {
+				const _func = func.apply(null, args)
+				updateProgress(`${func?.name}: Успешно!`)
+				return _func
+			}catch(e){
+				updateProgress(`${func?.name}: Функция завершилась с ошибкой, процесс продолжается.\n`)
+				console.log(e)
+			}
+		}
+	}
+}
+ 
 const mlAuth = async (page) => {
 	const isLogin = await page.evaluate(() => document.getElementsByClassName("header__sign-in")[0]?true:false)
 	const isAuto = await page.evaluate(() => document.querySelector("a.button.button_block.button_primary")?.innerText=="Продолжить как bondar-nikita"?true:false)
@@ -316,14 +353,14 @@ const mlCheckTheDownload = async (page, browser) => {
 		}, arrChapters)
 		const callback = await callbackAsync
 		if(callback?.is_continue){
-			updateProgress(`Now compleated: ${callback.all_length}/${callback.all_length} \n`)
+			updateProgress(`All chapters are uploaded: ${callback.all_length}/${callback.all_length} \n`)
 			return arrChapters
 		}
 		updateProgress(`Now compleated: ${callback.compleated_length}/${callback.all_length}`)
 	}
 }
 
-const setPathToDownloads = async (page, path) => {
+	const setPathToDownloads = async (page, path) => {
 	const client = await page.target().createCDPSession()
 	await client.send('Page.setDownloadBehavior', {
 	  behavior: 'allow',
@@ -333,63 +370,107 @@ const setPathToDownloads = async (page, path) => {
 
 (
 	async ()=>{
-		const antibrowser = await antibotbrowser.startbrowser();  
 		const supabase = createClient('https://fxubdzuxpmhtkxfkalzg.supabase.co', 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ4dWJkenV4cG1odGt4ZmthbHpnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3MTQ2NTgwODEsImV4cCI6MjAzMDIzNDA4MX0.2XEXuMqJ0asVQgX6F6qHms6iCcaRH1HtNEtgdqk9Pag')
 		console.log("Started parse: " + process.argv[2])
-		const browser = await puppeteer.connect({browserWSEndpoint: antibrowser.websokcet});
+		let browser;
+		while(true){
+			try{
+				const antibrowser = await antibotbrowser.startbrowser();
+				browser = await puppeteer.connect({browserWSEndpoint: antibrowser.websokcet, protocolTimeout: 0, timeout: 0});
+				updateProgress("Подключение к браузеру прошло успешно! \n")
+				break
+			}
+			catch(e){
+				updateProgress("Повторная попытка подключиться к браузеру...")
+			}
+		}
 		const page = await browser.newPage();
+
 		await page.setViewport({width:1000, height:600})
-		await page.goto(
-			process.argv[2],
-			{waitUntil: 'networkidle2', timeout: 0},
-		)
-	   // Listen for responses and save images
-		var imgSrc = await page.evaluate((supabase) => document.querySelector('.media-sidebar__cover > img').src)
-		updateProgress("Auth...")
-		await mlAuth(page)
-		updateProgress("Set downloads")
-		await setPathToDownloads(page, "./downloads/"+process.argv[2].split('/')[3].split("?")[0])
-		updateProgress("Download all")
-		await mlDonwloadAll(page)
-		const arrChapters = await mlCheckTheDownload(page, browser)
-		updateProgress("supabase...")
+		updateProgress("Загрузка страницы: Обработка...")
+		const rsp = await page.goto(
+						process.argv[2],
+						{waitUntil: 'networkidle2', timeout: 0},
+					)
+		updateProgress(`Загрузка страницы: Успешно! (Код: ${rsp.status()})`)
+		var imgSrc;
+		while(true){
+			updateProgress("Получение изображения обложки: Обработка...")
+			imgSrc = await page.evaluate((supabase) => document.querySelector('.media-sidebar__cover > img')?.src)
+			if(imgSrc){
+				break
+			}else{
+				updateProgress("Получение изображения обложки: Не найдено, начало перезагрузки.")
+				await page.reload({ waitUntil: "networkidle2" })
+			}
+		}
+		updateProgress(`Получение изображения обложки: Успешно! (${imgSrc})\n`)
+		
+		console.log("-------Аутефикация------- \n")
+		await dCatch(mlAuth)(page)
+		console.log("\n")
+		console.log("------Загрузка глав------\n")
+		console.log("Установка пути к папке с загрузками:")
+		await dCatch(setPathToDownloads)(page, "./downloads/"+process.argv[2].split('/')[3].split("?")[0])
+		console.log("\n\nНачало загрузки:")
+		await dCatch(mlDonwloadAll)(page)
+		console.log("\n\nПроверка загруженных глав:")
+		const arrChapters = await dCatch(mlCheckTheDownload)(page, browser)
+		console.log(arrChapters)
+		console.log("\n\nОтправка глав в supabase:")
 		const supObject = await page.evaluate((url, arrChapters) => {
 			let description = document.querySelector('.media-description__text')?.innerText
 			let title = document.querySelector('.media-name__main')?.innerText
 			let lat_name = url.split('/')[3].split("?")[0]
-			let type = "manga"
+			let type = "manga" 
 			let url_original = url
 			let _in = document.querySelectorAll('.media-info-list__value')?.[3]?.innerText
 			let status_translation = document.querySelectorAll('.media-info-list__value')?.[4]?.innerText
 			let interpreter = document.querySelector('.team-list-item.is-active > .text-truncate')?.innerText
-			let chapter_titles = arrChapters
+			let chapter_titles = arrChapters?.compleate??[]
 			let title_en = document.querySelector(".media-name__alt")?.innerText
-			return ({ title, description, lat_name, url_original, type, in:_in, status_translation, interpreter, chapter_titles, title_en })
+			return ({ title, description, lat_name, url_original, type, in:_in, status_translation, interpreter, chapter_titles, title_en, changed: new Date().toISOString().replace(/T/, ' ').replace(/\..+/, '') })
 		}, process.argv[2], arrChapters)
-		await supabase.from('MangaList').upsert(supObject)
-		updateProgress("Baner download")
+		updateProgress("Статус отправки: Обработка...")
+		const {error} = await supabase.from('MangaList').upsert(supObject)
+		updateProgress("Статус отправки: Успешно!")
+		console.log("\n")
+		console.log("-----Загрузка изображения обложки-----\n")
+		updateProgress("\n\nСтатус загрузки: установка события.")
+		let isContinue = false
 	    page.on('response', async (response) => {
 	      const url = response.url();
 			if (response.request().resourceType() === 'image' && url == imgSrc) {
-				response.buffer().then(file => {
+				await response.buffer().then(async file => {
 		            const fileName = url.split('/').pop();
 				    const filePath = path.resolve(__dirname, "./../downloads/"+process.argv[2].split('/')[3].split("?")[0]+"/baner.jpg");
 				    const writeStream = fs.createWriteStream(filePath);
-				    writeStream.write(file);
+				    await writeStream.write(file);
+					isContinue = true
 				});
 			}
 	    });
+	    updateProgress("Статус загрузки: Загрузка страницы...")
+	    while(true){
 		await page.goto(
 			process.argv[2],
 			{waitUntil: 'networkidle2'}
 		)
-		await browser.close()
+		if (isContinue) {
+			updateProgress("Статус загрузки: Успешно!")
+			break
+		}
+		updateProgress("Статус загрузки: Изображение в папке не найдено, повторная итерация...")
+		isLoading=true
+	    }
 		await supabase
 			.from('url_list')
 			.delete()
 			.eq('url', process.argv[2])
-		updateProgress("Compleated!")
+		console.log("\nCompleated!")
 		console.log("\n")
-		browser.close()
+		try{
+			await browser.close()
+		}catch(e){}
 	}
 )()

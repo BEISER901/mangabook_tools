@@ -5,6 +5,8 @@
   "license": "MIT",
   "dependencies": {
     "@supabase/supabase-js": "^2.43.4",
-    "puppeteer": "^22.10.0"
+    "antibotbrowser": "^1.0.5",
+    "puppeteer": "^2.0.0",
+    "yarn": "^1.22.22"
   }
 }
