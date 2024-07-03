@@ -13,85 +13,154 @@ function delay(ms) {
 	return new Promise(resolve => setTimeout(resolve, ms))
 }
 
-const dCatch = (func) => {
+const dCatch = (func, end=false) => {
 	if(Object.getPrototypeOf(func).constructor.name == "AsyncFunction"){
-		return async (...args)=>{
+		const newFunc = async (...args)=>{
+			const _log = console.log
 			updateProgress(`${func?.name} (Async): Обработка...`)
 			try {
+				global.console.log = (...args) => {
+					updateProgress(`${func?.name} (Async): ${args.join(' ')}`)
+				}
 				const _func = await func.apply(null, args)
-				updateProgress(`${func?.name} (Async): Успешно!`)
+				if(end)updateProgress(`${func?.name} (Async): Успешно!`)
 				return _func
 			}catch(e){
-				updateProgress(`${func?.name} (Async): Функция завершилась с ошибкой, процесс продолжается.`)
-				console.log(e)
+				updateProgress(`${func?.name} (Async): Функция завершилась с ошибкой, процесс продолжается. \n`)
+				_log(e)
 			}
 		}
+		Object.defineProperty(newFunc, "name", { value: func.name })
+		return newFunc
 	}else{		
-		return (...args)=>{
+		const newFunc = (...args) => {
+			const _log = console.log
 			updateProgress(`${func?.name}: Обработка...`)
 			try {
+				global.console.log = (...args) => {
+					updateProgress(`${func?.name} (Async): ${args.join(' ')}`)
+				}
 				const _func = func.apply(null, args)
-				updateProgress(`${func?.name}: Успешно!`)
+				if(end)updateProgress(`${func?.name}: Успешно!`)
 				return _func
 			}catch(e){
 				updateProgress(`${func?.name}: Функция завершилась с ошибкой, процесс продолжается.\n`)
-				console.log(e)
+				_log(e)
 			}
 		}
+		Object.defineProperty(newFunc, "name", { value: func.name })
+		return newFunc
 	}
 }
 
-const uploadFilesFromFolder = async (page, pathFolder) => {
-	await delay(20000)
-        await Promise.all(fs.readdirSync(pathFolder).forEach(async file => {
-	       const [fileChooser] = await Promise.all([
-			page.waitForFileChooser(),
-			page.click(".upload-button__attach")
-		])
-		await fileChooser.accept(['pathFolder+"/"+file'])
-	}))
-	while(true){
-		await page.waitForSelector(".uploader-progress__progress-primary", {timeout: 0})
-		const progress = await page.evaluate(()=>document.querySelector(".uploader-progress__progress-primary").innerText)
-		if(progress){		
-			updateProgress(progress)
-		} else {
-			updateProgress(`Проверка статуса загрузки...`)
-		}
-		if(progress == "Все файлы загружены"){
-			break
-		}
-		await delay(1000)
-	}
+async function autoScroll(page){
+    await page.evaluate(async () => {
+        await new Promise((resolve) => {
+            var totalHeight = 0;
+            var distance = 100;
+            var timer = setInterval(() => {
+                var scrollHeight = document.body.scrollHeight;
+                window.scrollBy(0, distance);
+                totalHeight += distance;
+
+                if(totalHeight >= scrollHeight - window.innerHeight){
+                    clearInterval(timer);
+                    resolve();
+                }
+            }, 100);
+        });
+    });
 }
 
-const navigateToFolder = async (page, folderName) => {
-	await page.waitForSelector(`.listing__items > div:has([aria-label="${folderName}"])`)
-	await page.click(`.listing__items > div:has([aria-label="${folderName}"])`, { clickCount: 2, delay: 100 })
-}
 
-const makeFolder = async (page, folderName) => {
-	await delay(2000)
-	const isFolderExists = await page.evaluate((folderName)=>{
-		return document.querySelector(`.listing__items > div:has([aria-label="${folderName}"])`)?true:false
-	}, folderName)
-	if(isFolderExists){
-		const folder = await page.$(`.listing__items > div:has([aria-label="${folderName}"])`);
-		await folder.click({
-		  button: 'right',
-		});
-		const bDelete = await page.$(".resources-actions-popup__action_type_delete");
-		await bDelete.click()
-		await delay(3000)
-	}
+const makeDir = async (page, folderName) => {
+	let mkDirResponce = null
+	console.log(`Создание папки...`)
+	await page.waitForResponse(response =>
+	  response.url().includes('https://yastatic.net/s3/disk/_/_aMfQsj671hYCvH-RraJjXw5kHu8.svg')
+	)
 	await page.waitForSelector(".LeftColumn__Buttons.Theme.Theme_color_ps-light.Theme_root_ps-light [type=button]")
 	await page.evaluate(()=>{
 		document.querySelectorAll(".LeftColumn__Buttons.Theme.Theme_color_ps-light.Theme_root_ps-light [type=button]")[1].click()
 		document.querySelector('.create-resource-popup-with-anchor__create-items [aria-label="Папку"]').click();
 	})
-	await delay(10000)
-    await page.keyboard.type(folderName, {delay: 50})
+	await delay(5000)
+	await page.keyboard.type(folderName)
     page.keyboard.press('Enter')
+    mkDirResponce = await page.waitForResponse(response =>
+	  response.url().includes('https://disk.yandex.kz/models-v2?m=mpfs/mkdir')
+	)
+
+	if(mkDirResponce.status() == "200"){
+		console.log(`Успешно! (${mkDirResponce.status()}) \n`)
+	}
+
+	console.log(`Папка существует удаление... (${mkDirResponce.status()})`)
+
+
+	await page.evaluate(()=>document.querySelector(".dialog__close").click())
+
+	autoScroll(page)
+
+	await page.waitForSelector(`.listing__items > div:has([aria-label="${folderName}"])`)
+	const folder = await page.$(`.listing__items > div:has([aria-label="${folderName}"])`);
+	await folder.click({
+	  button: 'right',
+	});
+	const bDelete = await page.$(".resources-actions-popup__action_type_delete");
+	await bDelete.click()
+
+	console.log(`Создание папки...`)
+	await page.waitForSelector(".LeftColumn__Buttons.Theme.Theme_color_ps-light.Theme_root_ps-light [type=button]")
+	await page.evaluate(()=>{
+		document.querySelectorAll(".LeftColumn__Buttons.Theme.Theme_color_ps-light.Theme_root_ps-light [type=button]")[1].click()
+		document.querySelector('.create-resource-popup-with-anchor__create-items [aria-label="Папку"]').click();
+	})
+	await delay(5000)
+	await page.keyboard.type(folderName)
+    page.keyboard.press('Enter')
+    mkDirResponce = await page.waitForResponse(response =>
+	  response.url().includes('https://disk.yandex.kz/models-v2?m=mpfs/mkdir')
+	)
+	console.log(`Успешно! (${mkDirResponce.status()}) \n`)
+}
+
+const navigateToFolder = async (page, folderName) => {
+	const url = await page.url()
+	await page.goto(url+"/"+folderName, {waitUntil: 'domcontentloaded', timeout: 0},)
+}
+	
+const uploadFilesFromFolder = async (page, pathFolder, attempt=0) => {
+	await delay(20000)
+	const elementHandle = await page.$(".upload-button__attach");
+	await elementHandle.uploadFile(fs.readdirSync(pathFolder).map(file=>pathFolder+"/"+file))
+	while(true){
+		await page.waitForSelector(".uploader-progress__progress-primary", {timeout: 0})
+		const progress = await page.evaluate(()=>document.querySelector(".uploader-progress__progress-primary").innerText)
+		if(progress){		
+			console.log(`${progress} (${attempt})`)
+		} else {
+			console.log(`Проверка статуса загрузки... (${attempt})`)
+		}
+		if(progress == "Все файлы загружены"){
+			break
+		}
+		if(progress == "Загрузка остановлена"){
+			const errors = Array.from(document.querySelectorAll(".upload-listing > .listing__items > div:has(span.upload-item-state_error)")).map(el=>({fileName: el.querySelector("span.clamped-text").innerText, error: el.querySelector("span.upload-item-state_error").innerText}))
+			const uncorrectedErrors = errors.map(error=>{
+				if(document.querySelector(".upload-notification__button_action_do-not-upload")?.click){
+					document.querySelector(".upload-notification__button_action_do-not-upload")?.click()
+				}else{
+					return error
+				}
+			})
+			if((uncorrectedErrors??[]).length > 0){
+				await navigateToFolder(page, pathFolder)
+				await uploadFilesFromFolder(page, pathFolder, attempt+1)
+			}
+		}
+		await delay(1000)
+	}
 }
 
 (
@@ -120,15 +189,13 @@ const makeFolder = async (page, folderName) => {
 		updateProgress(`Загрузка страницы: Успешно! (Код: ${rsp.status()})`)
 		
 		updateProgress("----Загрузка файлов----")
-		await dCatch(makeFolder)(page, process.argv[2])
-		console.log("\n")
+		await dCatch(makeDir, false)(page, process.argv[2])
 		await dCatch(navigateToFolder)(page, process.argv[2])
-		console.log("\n")
-		await dCatch(uploadFilesFromFolder)(page, __dirname + "/../downloads/" + process.argv[2])
-		console.log("\n")
+		await dCatch(uploadFilesFromFolder, false)(page, __dirname + "/../downloads/" + process.argv[2])
 		try{
 			await browser.close()
 		}catch(e){
 		}
 	}
 )()
+

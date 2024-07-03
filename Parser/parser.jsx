@@ -401,6 +401,13 @@ const mlCheckTheDownload = async (page, browser) => {
 				break
 			}else{
 				updateProgress("Получение изображения обложки: Не найдено, начало перезагрузки.")
+				const pageTitle = await page.title()
+				if(pageTitle == "Страница не найдена 404"){
+					updateProgress("Ошибка 404\n")
+					await supabase.from('url_list').delete().eq('url', process.argv[2])
+					try{await browser.close()}catch(e){}
+					return
+				}
 				await page.reload({ waitUntil: "networkidle2" })
 			}
 		}
@@ -429,11 +436,11 @@ const mlCheckTheDownload = async (page, browser) => {
 			let interpreter = document.querySelector('.team-list-item.is-active > .text-truncate')?.innerText
 			let chapter_titles = arrChapters?.compleate??[]
 			let title_en = document.querySelector(".media-name__alt")?.innerText
-			return ({ title, description, lat_name, url_original, type, in:_in, status_translation, interpreter, chapter_titles, title_en, changed: new Date().toISOString().replace(/T/, ' ').replace(/\..+/, '') })
+			return ({ title, description, lat_name, url_original, type, in:_in, status_translation, interpreter, chapter_titles, title_en, changed: ((new Date()).toISOString()).toLocaleString('zh-TW') })
 		}, process.argv[2], arrChapters)
-		updateProgress("Статус отправки: Обработка...")
 		const {error} = await supabase.from('MangaList').upsert(supObject)
-		updateProgress("Статус отправки: Успешно!")
+		console.log(error)
+	await supabase.from('MangaList').update(supObject)
 		console.log("\n")
 		console.log("-----Загрузка изображения обложки-----\n")
 		updateProgress("\n\nСтатус загрузки: установка события.")
@@ -442,9 +449,12 @@ const mlCheckTheDownload = async (page, browser) => {
 	      const url = response.url();
 			if (response.request().resourceType() === 'image' && url == imgSrc) {
 				await response.buffer().then(async file => {
-		            const fileName = url.split('/').pop();
-				    const filePath = path.resolve(__dirname, "./../downloads/"+process.argv[2].split('/')[3].split("?")[0]+"/baner.jpg");
-				    const writeStream = fs.createWriteStream(filePath);
+				    if (!fs.existsSync(__dirname + "/../downloads/" + process.argv[2].split('/')[3].split("?")[0])){ 
+					   fs.mkdirSync(__dirname + "/../downloads/" + process.argv[2].split('/')[3].split("?")[0]);
+				    }
+				    const fileName = url.split('/').pop();
+				    const filePath = dCatch(path.resolve)(__dirname, "./../downloads/"+process.argv[2].split('/')[3].split("?")[0]+"/baner.jpg");
+				    const writeStream = dCatch(fs.createWriteStream)(filePath);
 				    await writeStream.write(file);
 					isContinue = true
 				});
