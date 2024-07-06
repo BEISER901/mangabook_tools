@@ -133,7 +133,9 @@ const navigateToFolder = async (page, folderName) => {
 const uploadFilesFromFolder = async (page, pathFolder, attempt=0) => {
 	await delay(20000)
 	const elementHandle = await page.$(".upload-button__attach");
-	await elementHandle.uploadFile(fs.readdirSync(pathFolder).map(file=>pathFolder+"/"+file))
+	fs.readdirSync(pathFolder).map(file=>{
+		elementHandle.uploadFile(pathFolder+"/"+file)
+	})
 	while(true){
 		await page.waitForSelector(".uploader-progress__progress-primary", {timeout: 0})
 		const progress = await page.evaluate(()=>document.querySelector(".uploader-progress__progress-primary").innerText)
@@ -191,7 +193,7 @@ const uploadFilesFromFolder = async (page, pathFolder, attempt=0) => {
 		updateProgress("----Загрузка файлов----")
 		await dCatch(makeDir, false)(page, process.argv[2])
 		await dCatch(navigateToFolder)(page, process.argv[2])
-		await dCatch(uploadFilesFromFolder, false)(page, __dirname + "/../downloads/" + process.argv[2])
+		await dCatch(uploadFilesFromFolder, false)(page, __dirname + "/downloads/" + process.argv[2])
 		try{
 			await browser.close()
 		}catch(e){
